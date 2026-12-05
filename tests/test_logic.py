@@ -1,0 +1,74 @@
+import asyncio
+import random
+
+import pytest
+
+from bot import db, repo, services
+from bot.config import normalize_db_url
+from bot.db import Participant
+from bot.draw import make_assignment
+
+
+def _is_single_cycle(mapping: dict[int, int]) -> bool:
+    start = next(iter(mapping))
+    seen, cur = set(), start
+    while cur not in seen:
+        seen.add(cur)
+        cur = mapping[cur]
+    return cur == start and len(seen) == len(mapping)
+
+
+@pytest.mark.parametrize("n", [3, 4, 10, 62])
+def test_assignment_is_valid(n):
+    ids = list(range(1, n + 1))
+    for seed in range(200):
+        m = make_assignment(ids, random.Random(seed))
+        assert sorted(m) == ids
+        assert sorted(m.values()) == ids  # кожен отримує рівно один подарунок
+        assert all(k != v for k, v in m.items())  # ніхто не дарує собі
+        assert all(m[v] != k for k, v in m.items())  # немає взаємних пар
+        assert _is_single_cycle(m)
+
+
+def test_assignment_too_few():
+    with pytest.raises(ValueError):
+        make_assignment([1, 2])
+
+
+def test_normalize_db_url():
+    assert normalize_db_url("postgres://u:p@h/db") == "postgresql+asyncpg://u:p@h/db"
+    url = normalize_db_url("postgresql://u:p@h/db?sslmode=require&channel_binding=require")
+    assert url == "postgresql+asyncpg://u:p@h/db?ssl=require"
+    assert normalize_db_url("sqlite+aiosqlite:///x.db") == "sqlite+aiosqlite:///x.db"
+
+
+def test_draw_and_kick_repairs_cycle():
+    async def scenario():
+        sm = db.init_engine("sqlite+aiosqlite:///:memory:")
+        await db.create_tables()
+        async with sm() as s:
+            for i in range(62):
+                s.add(Participant(tg_id=1000 + i, full_name=f"P{i}"))
+            await s.commit()
+
+            people = await services.run_draw(s)
+            assert not await repo.is_registration_open(s)
+            assert await repo.is_draw_done(s)
+            assert _is_single_cycle({p.id: p.recipient_id for p in people})
+
+            victim = people[5]
+            old_santa = await repo.get_santa(s, victim)
+            victim_recipient = victim.recipient_id
+            santa = await services.remove_participant(s, victim)
+            assert santa is not None and santa.id == old_santa.id
+            assert santa.recipient_id == victim_recipient
+
+            rest = await repo.list_participants(s)
+            assert len(rest) == 61
+            assert _is_single_cycle({p.id: p.recipient_id for p in rest})
+
+            await services.reset_draw(s)
+            assert not await repo.is_draw_done(s)
+        await db.dispose()
+
+    asyncio.run(scenario())

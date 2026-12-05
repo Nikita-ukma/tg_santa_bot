@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: secret-santa-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: EVENT_INFO
+        sync: false
+      - key: MAX_PARTICIPANTS
+        value: "62"
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: secret-santa-db
+          property: connectionString
+
+databases:
+  - name: secret-santa-db
+    plan: free
+    databaseName: santa
+    user: santa
