@@ -238,15 +238,16 @@ async def kick(message: Message, command: CommandObject, session: AsyncSession, 
         await message.answer("Учасника з таким номером немає.")
         return
     name, tg_id = p.full_name, p.tg_id
-    santa = await services.remove_participant(session, p)
+    changed = await services.remove_participant(session, p)
     report = f"🗑 Видалено: {texts.e(name)}"
-    if santa:
+    for santa in changed:
         recipient = await repo.get_recipient(session, santa)
         await services.send_safe(bot, santa.tg_id, texts.new_recipient(recipient))
+    if changed:
         # Імен не показуємо: організатор теж може бути учасником
         report += (
-            "\n🔄 Коло жеребкування відновлено: Санта цього учасника "
-            "автоматично отримав нового підопічного і повідомлення про це."
+            "\n🔄 Коло жеребкування відновлено: учасники, яких це зачепило "
+            f"({len(changed)}), отримали нових підопічних і повідомлення про це."
         )
     await services.send_safe(
         bot, tg_id, "Організатор видалив тебе зі списку учасників Таємного Санти."
@@ -291,9 +292,11 @@ async def fix_pair(message: Message, command: CommandObject, session: AsyncSessi
     await session.commit()
 
     note = ""
+    if fixed.get(recipient_id) == santa_id:
+        note += "\n🔁 Тепер вони дарують подарунки одне одному — окремою парою поза загальним колом."
     if await repo.is_draw_done(session):
         note = (
-            "\n\n⚠️ Жеребкування вже проведено — пара застосується лише після "
+            "\n⚠️ Жеребкування вже проведено — пара застосується лише після "
             "/reset_draw і нового /draw."
         )
     await message.answer(

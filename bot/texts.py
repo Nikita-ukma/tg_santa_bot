@@ -119,7 +119,7 @@ def wishlist_updated(recipient: Participant) -> str:
 
 def new_recipient(recipient: Participant) -> str:
     return (
-        "🔄 <b>Зміна!</b> Твій попередній підопічний вибув із гри.\n\n"
+        "🔄 <b>Зміна!</b> Склад учасників змінився, тож у тебе новий підопічний.\n\n"
         + my_target(recipient)
     )
 

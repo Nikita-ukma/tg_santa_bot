@@ -8,7 +8,7 @@ from aiogram.exceptions import (
     TelegramForbiddenError,
     TelegramRetryAfter,
 )
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot import repo, texts
@@ -78,22 +78,41 @@ async def notify_assignments(
 
 async def remove_participant(
     session: AsyncSession, p: Participant
-) -> Participant | None:
+) -> list[Participant]:
     """Видаляє учасника. Якщо жеребкування вже було — «латає» коло:
     Санта видаленого отримує його підопічного (S → X → R стає S → R).
-    Повертає Санту, якому змінився підопічний (щоб його повідомити)."""
-    santa = await repo.get_santa(session, p)
-    reassigned = None
-    if santa is not None and santa.id != p.id:
-        new_rid = p.recipient_id if p.recipient_id != santa.id else None
-        santa.recipient_id = new_rid
-        reassigned = santa if new_rid is not None else None
-    p.recipient_id = None
+
+    Якщо X і S дарували одне одному (фіксована взаємна пара), S лишився б
+    без підопічного й без Санти, тож його вбудовуємо в загальне коло:
+    H → Y стає H → S → Y. Повертає тих, у кого змінився підопічний.
+    """
+    changed: list[Participant] = []
     fixed = await repo.get_fixed_pairs(session)
-    cleaned = {a: b for a, b in fixed.items() if p.id not in (a, b)}
-    if cleaned != fixed:
-        await repo.set_fixed_pairs(session, cleaned)
+    fixed = {a: b for a, b in fixed.items() if p.id not in (a, b)}
+    await repo.set_fixed_pairs(session, fixed)
+
+    santa = await repo.get_santa(session, p)
+    if santa is not None and santa.id != p.id:
+        if p.recipient_id != santa.id:
+            santa.recipient_id = p.recipient_id
+            changed.append(santa)
+        else:
+            santa.recipient_id = None
+            host = await session.scalar(
+                select(Participant)
+                .where(
+                    Participant.recipient_id.is_not(None),
+                    Participant.id.not_in([p.id, santa.id, *fixed]),
+                )
+                .order_by(func.random())
+                .limit(1)
+            )
+            if host is not None:
+                santa.recipient_id = host.recipient_id
+                host.recipient_id = santa.id
+                changed += [santa, host]
+    p.recipient_id = None
     await session.flush()
     await session.delete(p)
     await session.commit()
-    return reassigned
+    return changed
