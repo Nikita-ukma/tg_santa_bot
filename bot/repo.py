@@ -61,3 +61,20 @@ async def is_registration_open(session: AsyncSession) -> bool:
 
 async def set_registration_open(session: AsyncSession, is_open: bool) -> None:
     await set_setting(session, REG_OPEN, "1" if is_open else "0")
+
+
+FIXED_PAIRS = "fixed_pairs"
+
+
+async def get_fixed_pairs(session: AsyncSession) -> dict[int, int]:
+    """Фіксовані пари {санта_id: підопічний_id}, формат у БД: "40:57,12:5"."""
+    raw = await get_setting(session, FIXED_PAIRS, "")
+    pairs = {}
+    for item in filter(None, raw.split(",")):
+        santa, recipient = item.split(":")
+        pairs[int(santa)] = int(recipient)
+    return pairs
+
+
+async def set_fixed_pairs(session: AsyncSession, pairs: dict[int, int]) -> None:
+    await set_setting(session, FIXED_PAIRS, ",".join(f"{a}:{b}" for a, b in pairs.items()))

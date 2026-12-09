@@ -26,6 +26,7 @@ ADMIN_COMMANDS = USER_COMMANDS + [
     BotCommand(command="admin", description="Команди організатора"),
     BotCommand(command="stats", description="Статистика"),
     BotCommand(command="list", description="Список учасників"),
+    BotCommand(command="wishes", description="Побажання всіх учасників"),
     BotCommand(command="draw", description="Провести жеребкування"),
     BotCommand(command="remind", description="Нагадати про побажання"),
 ]

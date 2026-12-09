@@ -11,7 +11,7 @@ from bot import repo, texts
 from bot import keyboards as kb
 from bot.config import Config
 from bot.db import Participant
-from bot.services import send_safe
+from bot.services import remove_participant, send_safe
 
 router = Router(name="user")
 
@@ -263,8 +263,7 @@ async def leave_confirm(cb: CallbackQuery, session: AsyncSession):
     if await repo.is_draw_done(session):
         await cb.message.edit_text(texts.LEAVE_AFTER_DRAW)
         return
-    await session.delete(p)
-    await session.commit()
+    await remove_participant(session, p)
     await cb.message.edit_text(texts.LEAVE_DONE)
     await cb.message.answer("👋", reply_markup=ReplyKeyboardRemove())
 

@@ -67,7 +67,7 @@ def load_config() -> Config:
         database_url=normalize_db_url(
             os.getenv("DATABASE_URL", "sqlite+aiosqlite:///santa.db")
         ),
-        max_participants=int(os.getenv("MAX_PARTICIPANTS", "62")),
+        max_participants=int(os.getenv("MAX_PARTICIPANTS", "70")),
         # RENDER_EXTERNAL_URL Render виставляє автоматично
         webhook_base=os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL"),
         webhook_secret=secret,

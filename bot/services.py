@@ -50,7 +50,8 @@ async def broadcast(
 
 async def run_draw(session: AsyncSession) -> list[Participant]:
     participants = await repo.list_participants(session)
-    mapping = make_assignment([p.id for p in participants])
+    fixed = await repo.get_fixed_pairs(session)
+    mapping = make_assignment([p.id for p in participants], fixed)
     for p in participants:
         p.recipient_id = mapping[p.id]
     await repo.set_registration_open(session, False)
@@ -88,6 +89,10 @@ async def remove_participant(
         santa.recipient_id = new_rid
         reassigned = santa if new_rid is not None else None
     p.recipient_id = None
+    fixed = await repo.get_fixed_pairs(session)
+    cleaned = {a: b for a, b in fixed.items() if p.id not in (a, b)}
+    if cleaned != fixed:
+        await repo.set_fixed_pairs(session, cleaned)
     await session.flush()
     await session.delete(p)
     await session.commit()

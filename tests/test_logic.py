@@ -18,11 +18,11 @@ def _is_single_cycle(mapping: dict[int, int]) -> bool:
     return cur == start and len(seen) == len(mapping)
 
 
-@pytest.mark.parametrize("n", [3, 4, 10, 62])
+@pytest.mark.parametrize("n", [3, 4, 10, 70])
 def test_assignment_is_valid(n):
     ids = list(range(1, n + 1))
     for seed in range(200):
-        m = make_assignment(ids, random.Random(seed))
+        m = make_assignment(ids, rng=random.Random(seed))
         assert sorted(m) == ids
         assert sorted(m.values()) == ids  # кожен отримує рівно один подарунок
         assert all(k != v for k, v in m.items())  # ніхто не дарує собі
@@ -69,6 +69,50 @@ def test_draw_and_kick_repairs_cycle():
 
             await services.reset_draw(s)
             assert not await repo.is_draw_done(s)
+        await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_fixed_pair_always_respected():
+    ids = list(range(1, 71))
+    for seed in range(500):
+        m = make_assignment(ids, {40: 57}, rng=random.Random(seed))
+        assert m[40] == 57
+        assert m[57] != 40
+        assert _is_single_cycle(m)
+
+
+def test_fixed_chain_and_stale_pairs():
+    ids = list(range(1, 11))
+    m = make_assignment(ids, {1: 2, 2: 3, 99: 5}, rng=random.Random(1))  # 99 не існує
+    assert m[1] == 2 and m[2] == 3 and _is_single_cycle(m)
+
+
+@pytest.mark.parametrize("fixed", [{1: 1}, {1: 2, 3: 2}, {1: 2, 2: 1}, {1: 2, 2: 3, 3: 1}])
+def test_invalid_fixed_pairs(fixed):
+    with pytest.raises(ValueError):
+        make_assignment(list(range(1, 6)), fixed)
+
+
+def test_fixed_pairs_in_db_draw_and_kick():
+    async def scenario():
+        sm = db.init_engine("sqlite+aiosqlite:///:memory:")
+        await db.create_tables()
+        async with sm() as s:
+            for i in range(70):
+                s.add(Participant(tg_id=1000 + i, full_name=f"P{i}"))
+            await s.commit()
+            await repo.set_fixed_pairs(s, {40: 57, 3: 4})
+            await s.commit()
+            assert await repo.get_fixed_pairs(s) == {40: 57, 3: 4}
+
+            people = await services.run_draw(s)
+            by_id = {p.id: p for p in people}
+            assert by_id[40].recipient_id == 57 and by_id[3].recipient_id == 4
+
+            await services.remove_participant(s, by_id[4])
+            assert await repo.get_fixed_pairs(s) == {40: 57}
         await db.dispose()
 
     asyncio.run(scenario())

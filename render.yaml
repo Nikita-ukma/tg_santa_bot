@@ -16,7 +16,7 @@ services:
       - key: EVENT_INFO
         sync: false
       - key: MAX_PARTICIPANTS
-        value: "62"
+        value: "70"
       - key: WEBHOOK_SECRET
         generateValue: true
       - key: DATABASE_URL
