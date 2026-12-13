@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import io
 import logging
 from collections.abc import Iterable
 
@@ -13,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot import repo, texts
 from bot.db import Participant
-from bot.draw import make_assignment
+from bot.draw import _rng, build_chains, make_assignment
 
 log = logging.getLogger(__name__)
 
@@ -116,3 +118,81 @@ async def remove_participant(
     await session.delete(p)
     await session.commit()
     return changed
+
+
+async def draw_late(
+    session: AsyncSession, host_id: int | None = None
+) -> tuple[list[Participant], Participant | None]:
+    """Дожеребкування для тих, хто зареєструвався після /draw.
+
+    Наявні пари не чіпаємо. Новачки, зафіксовані між собою в замкнене коло
+    (наприклад, /fix 61 62 і /fix 62 61), дарують одне одному — тоді
+    взагалі нікого не зачіпає. Решту новачків вбудовуємо ланцюжком в
+    загальне коло через одного «господаря» H: H → Y стає H → N1 → N2 → Y.
+    Тобто лише H отримує нового підопічного.
+    Повертає (новачки, H або None).
+    """
+    people = await repo.list_participants(session)
+    newcomers = [p for p in people if p.recipient_id is None]
+    assigned = [p for p in people if p.recipient_id is not None]
+    if not newcomers:
+        raise ValueError("немає нових учасників без пари")
+    if not assigned:
+        raise ValueError("основне жеребкування ще не проводилось — використай /draw")
+
+    new_ids = [p.id for p in newcomers]
+    fixed = await repo.get_fixed_pairs(session)
+    fixed_new = {a: b for a, b in fixed.items() if a in new_ids and b in new_ids}
+    chains, cycles = build_chains(new_ids, fixed_new, standalone=False)
+    by_id = {p.id: p for p in people}
+
+    for cycle in cycles:
+        for i, x in enumerate(cycle):
+            by_id[x].recipient_id = cycle[(i + 1) % len(cycle)]
+
+    host = None
+    if chains:
+        # Господар не може бути Сантою у фіксованій парі — її не можна ламати
+        candidates = [p for p in assigned if p.id not in fixed]
+        if host_id is not None:
+            host = by_id.get(host_id)
+            if host is None or host not in candidates:
+                raise ValueError(
+                    f"#{host_id} не може прийняти новачків (немає такого учасника, "
+                    "він без пари або він Санта у фіксованій парі)"
+                )
+        elif candidates:
+            host = _rng.choice(candidates)
+        else:
+            raise ValueError("немає кого використати для вбудовування новачків")
+
+        _rng.shuffle(chains)
+        order = [x for chain in chains for x in chain]
+        old_recipient = host.recipient_id
+        host.recipient_id = order[0]
+        for a, b in zip(order, order[1:]):
+            by_id[a].recipient_id = b
+        by_id[order[-1]].recipient_id = old_recipient
+
+    await session.commit()
+    return newcomers, host
+
+
+async def export_csv(session: AsyncSession) -> bytes:
+    """CSV з парами та побажаннями (UTF-8 з BOM, щоб Excel не ламав кирилицю)."""
+    people = await repo.list_participants(session)
+    by_id = {p.id: p for p in people}
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([
+        "Санта №", "Санта", "Санта @username", "Санта Telegram ID", "Побажання Санти",
+        "Підопічний №", "Підопічний", "Підопічний @username", "Побажання підопічного",
+    ])
+    for p in people:
+        r = by_id.get(p.recipient_id)
+        w.writerow([
+            p.id, p.full_name, p.username or "", p.tg_id, p.wishlist or "",
+            r.id if r else "", r.full_name if r else "", (r.username or "") if r else "",
+            (r.wishlist or "") if r else "",
+        ])
+    return buf.getvalue().encode("utf-8-sig")

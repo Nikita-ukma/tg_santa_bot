@@ -5,7 +5,7 @@ _rng = random.SystemRandom()
 
 
 def build_chains(
-    ids: Sequence[int], fixed: Mapping[int, int]
+    ids: Sequence[int], fixed: Mapping[int, int], standalone: bool = True
 ) -> tuple[list[list[int]], list[list[int]]]:
     """Розбиває учасників за фіксованими парами на:
 
@@ -14,6 +14,8 @@ def build_chains(
     - замкнені кола: 40→57 і 57→40 дають [40, 57]. Таке коло стає окремою
       групою (вони дарують одне одному), у загальне коло воно не входить.
 
+    standalone=False — ланцюжки вбудовуються в уже наявне коло (дожеребкування),
+    тож один учасник поза колами — це нормально.
     Кидає ValueError, якщо фіксовані пари некоректні.
     """
     idset = set(ids)
@@ -50,7 +52,7 @@ def build_chains(
             cur = fixed[cur]
         cycles.append(cycle)
 
-    if sum(len(c) for c in chains) == 1:
+    if standalone and sum(len(c) for c in chains) == 1:
         raise ValueError(
             "Поза фіксованими колами лишається замало учасників для жеребкування"
         )

@@ -1,8 +1,9 @@
 import asyncio
+from datetime import date
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot import repo, services, texts
@@ -295,7 +296,10 @@ async def fix_pair(message: Message, command: CommandObject, session: AsyncSessi
     if fixed.get(recipient_id) == santa_id:
         note += "\n🔁 Тепер вони дарують подарунки одне одному — окремою парою поза загальним колом."
     if await repo.is_draw_done(session):
-        note = (
+        newcomers = santa.recipient_id is None and await repo.get_santa(session, recipient) is None
+        note += (
+            "\nℹ️ Обидва ще без пари — пара застосується під час /draw_late."
+            if newcomers else
             "\n⚠️ Жеребкування вже проведено — пара застосується лише після "
             "/reset_draw і нового /draw."
         )
@@ -332,3 +336,75 @@ async def list_fixed(message: Message, session: AsyncSession):
         r_name = texts.e(recipient.full_name) if recipient else "видалений учасник"
         lines.append(f"#{santa_id} {s_name} → #{recipient_id} {r_name}")
     await message.answer("\n".join(lines))
+
+
+# ---------- Дожеребкування та експорт ----------
+
+@router.message(Command("draw_late"))
+async def draw_late(message: Message, command: CommandObject, session: AsyncSession):
+    if not await repo.is_draw_done(session):
+        await message.answer("Основне жеребкування ще не проводилось — використай /draw.")
+        return
+    people = await repo.list_participants(session)
+    newcomers = [p for p in people if p.recipient_id is None]
+    if not newcomers:
+        await message.answer("Немає нових учасників без пари.")
+        return
+    arg = (command.args or "").strip().lstrip("#")
+    if arg and not arg.isdigit():
+        await message.answer("Використання: /draw_late або /draw_late <i>номер</i>")
+        return
+    host = int(arg) if arg else 0
+    names = "\n".join(f"• #{p.id} {texts.e(p.full_name)}" for p in newcomers)
+    how = (
+        f"Їх буде вбудовано в коло через учасника #{host}: він отримає нового підопічного."
+        if host else
+        "Їх буде вбудовано в коло через одного випадкового учасника: лише він "
+        "отримає нового підопічного (усі інші пари не зміняться).\n"
+        "Якщо новачки зафіксовані одне на одного (/fix в обидва боки), "
+        "вони дарують одне одному і нікого не зачіпають."
+    )
+    await message.answer(
+        f"Нові учасники без пари ({len(newcomers)}):\n{names}\n\n{how}\n\nПровести?",
+        reply_markup=kb.confirm_kb(f"late:{host}"),
+    )
+
+
+@router.callback_query(F.data.startswith("late:"))
+async def draw_late_confirm(cb: CallbackQuery, session: AsyncSession, bot: Bot):
+    await cb.answer()
+    _, host, answer = cb.data.split(":")
+    if answer != "yes":
+        await cb.message.edit_text("Дожеребкування скасовано.")
+        return
+    async with _draw_lock:
+        try:
+            newcomers, host_p = await services.draw_late(session, int(host) or None)
+        except ValueError as err:
+            await cb.message.edit_text(f"❌ Не вдалося: {err}.")
+            return
+
+    items = []
+    for p in newcomers:
+        items.append((p, texts.assignment(await repo.get_recipient(session, p))))
+    if host_p is not None:
+        items.append((host_p, texts.new_recipient(await repo.get_recipient(session, host_p))))
+    ok, failed = await services.broadcast(bot, items)
+
+    report = f"✅ Дожеребкування проведено для {len(newcomers)} учасник(ів)."
+    if host_p is not None:
+        report += "\n🔄 Один учасник із попереднього жеребкування отримав нового підопічного."
+    await cb.message.edit_text(report)
+    await cb.message.answer(f"Доставлено: {ok}/{len(items)}" + _failed_report(failed))
+
+
+@router.message(Command("export"))
+async def export(message: Message, session: AsyncSession):
+    data = await services.export_csv(session)
+    await message.answer_document(
+        BufferedInputFile(data, filename=f"santa_pairs_{date.today():%Y-%m-%d}.csv"),
+        caption=(
+            "📦 Пари та побажання усіх учасників.\n"
+            "⚠️ Файл розкриває всі пари — збережи його локально і не пересилай."
+        ),
+    )
